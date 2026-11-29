@@ -14,6 +14,7 @@
 .fil-task h2 {font-size:clamp(1.15rem,2.8vw,1.55rem);line-height:1.3;margin:.35rem 0 .65rem}
 .fil-task h3 {font-size:1.04rem;margin:.7rem 0 .25rem}
 .fil-stem-zh {font-size:.96rem;color:#435c51;line-height:1.45;margin:.15rem 0 .65rem}
+.fil-guided-task .fil-question-stem {position:sticky;top:0;z-index:1;display:flow-root;background:inherit}
 .fil-step-heading {font-weight:650;font-size:1.04rem;line-height:1.4}
 .fil-translation summary,.fil-log summary {cursor:pointer;text-underline-offset:.18em}
 .fil-translation {font-size:.88rem;color:#436050}
@@ -54,6 +55,11 @@
 .fil-success {background:#e6f2e5;border-color:#337550}
 .fil-guided-status {padding:.5rem .7rem;line-height:1.5}
 .fil-cue.fil-guided-status {border-left-color:#ae762f;background:#fff5e6;color:#533e23}
+.fil-step .fil-guided-instruction {font-size:.9rem;color:#52665c}
+.fil-guided-choice {display:block;margin:0 0 .75rem;font-weight:650}
+.fil-guided-choice select {display:block;width:100%;min-width:0;min-height:44px;margin-top:.25rem;padding:.4rem .55rem;border:1px solid #a9bbac;border-radius:7px;background:white;color:inherit;font:inherit;font-weight:400}
+.fil-reading-guide {margin:.65rem 0}
+.fil-reading-guide p {margin:.15rem 0 0}
 .fil-links {display:flex;flex-wrap:wrap;gap:.5rem 1.25rem;font-size:.89rem}
 .fil-log {margin:1rem 0;border-block:1px solid #d2dbce;padding:.7rem .2rem}
 .fil-log ol {padding-left:1.6rem}
@@ -364,6 +370,16 @@ const filamentExercise = (() => {
       parent.append(fs);
       return {select:v=>{fields[v].checked=true;fields[v].focus({preventScroll:true});},read:()=>Object.keys(fields).find(v=>fields[v].checked)};
     }
+    function guidedChoice(form,title,values,name) {
+      const label=h("label",undefined,"fil-guided-choice");
+      const field=h("select");field.name="fil-"+name;field.required=true;
+      const placeholder=h("option","请选择");placeholder.value="";field.append(placeholder);
+      for (const [value,text] of Object.entries(values)) {
+        const option=h("option",text);option.value=value;field.append(option);
+      }
+      label.append(h("span",title),field);form.append(label);
+      return {select:v=>{field.value=v;field.focus({preventScroll:true});},read:()=>field.value};
+    }
     function submit(form,caption,fn) {
       const b=h("button",caption,"fil-btn fil-primary"); b.type="submit";b.dataset.filAction="submit";
       form.append(b);form.addEventListener("submit",e=>{e.preventDefault();if(form.reportValidity())fn();});
@@ -398,7 +414,8 @@ const filamentExercise = (() => {
       const stem=stemForStage(stage);
       task.append(h("p",isNew?"独立复测 · 新图":"原题 · Filament lamp","fil-kicker"));
       const title=h("h2",stem.en,"fil-stem-en");title.lang="en";title.tabIndex=-1;
-      task.append(title,h("p",stem.zh,"fil-stem-zh"));container.append(task);
+      const stemBlock=h("div",undefined,"fil-question-stem");
+      stemBlock.append(title,h("p",stem.zh,"fil-stem-zh"));task.append(stemBlock);container.append(task);
       let focusTarget=title;
       const lastMethod=events.filter(e=>e.type==="method").at(-1);
       const lastAnswer=events.filter(e=>e.type==="answer").at(-1);
@@ -408,6 +425,7 @@ const filamentExercise = (() => {
       const guided=stage==="advice" && hint?.guide==="P";
       const correction=sinceMethod.filter(e=>e.type==="guidedMethod").at(-1);
       const needsMark=correction?.mark!=="P", needsCalc=correction?.calc!=="p";
+      if (guided) task.classList.add("fil-guided-task");
       const returnToAdvice=()=>record({type:"returnAdvice"});
       const previewForTeacher=()=>{
         if(record({type:"teacher",action:"preview"})) {
@@ -430,10 +448,15 @@ const filamentExercise = (() => {
       left.append(h("p",caption,"fil-caption"));
       const headings={
         clarify:lastAnswer?.value==="unsure" ? "你能确定哪一步？" : "回想刚才的做法",
-        advice:guided ? "按提示订正你的做法" : "核对你刚才的做法", ready:"原题的电阻数值正确",
+        advice:guided ? (needsMark || needsCalc ? "读到这里，你能确定哪一步？" : "算出 P 点的电阻") : "核对你刚才的做法", ready:"原题的电阻数值正确",
         transferMethod:"你为什么使用这个算式？", finished:"新图作答回顾", teacher:"和老师一起看作答记录"
       };
-      if (headings[stage]) right.append(h("h3",headings[stage],"fil-step-heading"));
+      if (headings[stage]) {
+        const heading=h("h3",headings[stage],"fil-step-heading");right.append(heading);
+        if(guided && ["hint","returnAdvice"].includes(events.at(-1)?.type)) {
+          heading.tabIndex=-1;focusTarget=heading;
+        }
+      }
       const form=h("form");
       if (["original","transfer","clarify","transferMethod"].includes(stage)) right.append(form);
       if(stage==="original" || stage==="transfer"){
@@ -451,12 +474,10 @@ const filamentExercise = (() => {
         const b=branch(lastMethod.mark,lastMethod.calc,lastOriginalChoice.value);
         const summary=lastMethod.mark==="unsure" && lastMethod.calc==="unsure" ? "你刚才还拿不准从哪里读数、怎样列式。" :
           "你刚才记录的做法是选「"+marks[lastMethod.mark]+"」和「"+calculations[lastMethod.calc]+"」。";
-        right.append(h("p",summary,"fil-observation"));
+        if(!guided) right.append(h("p",summary,"fil-observation"));
         if(guided) {
-          const cue=h("p",readingGuide,"fil-cue");
-          cue.tabIndex=-1;left.append(cue);
-          if(events.at(-1)?.type==="hint")focusTarget=cue;
-
+          const cue=h("div",undefined,"fil-cue fil-reading-guide");
+          cue.append(h("strong",needsMark || needsCalc ? "③ 读图提示" : "读图提示"),h("p",readingGuide));
           const guidedForm=h("form");right.append(guidedForm);
           const lastEvent=events.at(-1);
           function guidedStatus(message,style) {
@@ -474,8 +495,10 @@ const filamentExercise = (() => {
             if(lastEvent.type==="guidedMethod" || lastEvent.type==="answer")focusTarget=status;
             const value=choices(guidedForm,"P 点的电阻是多少？",original,"guided-answer");
             submit(guidedForm,"提交电阻",()=>record({type:"answer",value:value.read(),guided:true}));
+            guidedForm.append(cue);
           } else {
             guidedForm.dataset.filGuided="method";
+            if(!correction) guidedForm.append(h("p","看完提示，可以重新选择。刚才的作答已保留。","fil-guided-instruction"));
             if(correction) {
               const message=!needsMark ? "✓ P 点选对了，只需修改算式。沿 P 点的两条引线核对电压和电流。"
                 : !needsCalc ? "✓ 算式选对了，只需修改位置。找到这组读数对应的工作点。"
@@ -484,10 +507,11 @@ const filamentExercise = (() => {
               if(lastEvent.type==="guidedMethod")focusTarget=status;
             }
             if(needsMark) {
-              pointChoice=choices(guidedForm,"① 现在准备用哪个点或哪条线？",marks,"guided-mark");
+              pointChoice=guidedChoice(guidedForm,"① 刚才你用的是哪个点、哪条线？",marks,"guided-mark");
               guidedForm.addEventListener("change",e=>{if(e.target.name==="fil-guided-mark")plot.dataset.selected=e.target.value;});
             }
-            const calc=needsCalc ? choices(guidedForm,"② 现在准备用哪组读数或哪个算式？",calculations,"guided-calc") : null;
+            const calc=needsCalc ? guidedChoice(guidedForm,"② 刚才你用的是哪组数？",calculations,"guided-calc") : null;
+            guidedForm.append(cue);
             submit(guidedForm,"核对我的做法",()=>record({type:"guidedMethod",mark:needsMark?pointChoice.read():"P",calc:needsCalc?calc.read():"p"}));
           }
         } else if (hint) {
@@ -578,7 +602,10 @@ const filamentExercise = (() => {
         container.append(ctl);
       }
       api.onStateChange?.(events.slice(),stage);
-      if(focus)focusTarget.focus();
+      if(focus && guided && focusTarget!==title) {
+        focusTarget.style.scrollMarginBlockStart=(stemBlock.offsetHeight+12)+"px";
+        focusTarget.focus({preventScroll:true});focusTarget.scrollIntoView({block:"start"});
+      } else if(focus)focusTarget.focus();
     }
     draw();
   }
