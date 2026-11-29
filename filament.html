@@ -41,6 +41,11 @@
 .fil-btn:hover {background:#e7f1e7}
 .fil-primary {background:#195641;color:white;border-color:#195641}
 .fil-primary:hover {background:#124634}
+.fil-next-actions {display:grid;gap:.45rem}
+.fil-next-actions .fil-btn {width:100%;text-align:left;margin:0;font-weight:650;line-height:1.35}
+.fil-action-detail {display:block;margin-top:.18rem;font-size:.88rem;font-weight:400;line-height:1.45}
+.fil-return {margin:.6rem 0;padding:.6rem .85rem;background:#f0f4f1;border-radius:8px}
+.fil-return p {margin:0 0 .25rem}
 .fil-observation,.fil-cue,.fil-success {padding:.65rem .85rem;background:#f0f2e7;border-left:3px solid #73906f;border-radius:4px}
 .fil-success {background:#e6f2e5;border-color:#337550}
 .fil-links {display:flex;flex-wrap:wrap;gap:.5rem 1.25rem;font-size:.89rem}
@@ -200,12 +205,13 @@ const filamentExercise = (() => {
     for (const e of events) {
       switch (e.type) {
         case "answer": current = e.value === "four" ? "ready" : "clarify"; break;
-        case "method": current = "advice"; break;
+        case "method":
+        case "returnAdvice": current = "advice"; break;
         case "retry": current = "original"; break;
         case "transferStart": current = "transfer"; break;
         case "transferAnswer": current = "transferMethod"; break;
         case "transferMethod": current = "finished"; break;
-        case "teacher": current = "teacher"; break;
+        case "teacher": current = e.action === "preview" ? "advice" : "teacher"; break;
       }
     }
     return current;
@@ -214,7 +220,7 @@ const filamentExercise = (() => {
   function answerContext(events, index) {
     const before = events.slice(0, index);
     if (before.some(isHelp)) return "查阅提示或目标后";
-    return before.some(e => e.type === "answer") ? "自行重答" : "首次作答";
+    return before.some(e => e.type === "answer") ? "回到原题后" : "首次作答";
   }
   function transferResult(events) {
     const start = events.findIndex(e => e.type === "transferStart");
@@ -353,7 +359,7 @@ const filamentExercise = (() => {
         case "transferStart":return "已打开新图。";
         case "transferAnswer":return "新图首次作答 · "+transfer[e.value]+"。";
         case "transferMethod":return "新图理由 · "+methods[e.value];
-        case "teacher":return "我想请老师看这一步。";
+        case "teacher":return e.action==="preview" ? "已打开给老师的求助记录。" : "我想请老师看这一步。";
         default:return "";
       }
     }
@@ -362,10 +368,25 @@ const filamentExercise = (() => {
       container.dataset.filStage=stage;
       const isNew=["transfer","transferMethod","finished"].includes(stage);
       const task=h("article",undefined,"fil-task");
-      const titles={original:"What is the resistance of the filament at P?", clarify:"刚才你是怎样得到这个答案的？", advice:"回到你刚才的读图步骤",ready:"原题的电阻数值正确",transfer:"What is the resistance of the new filament at S?",transferMethod:"你为什么使用这个算式？",finished:"新图作答回顾",teacher:"把这一步留给老师"};
+      const titles={original:"What is the resistance of the filament at P?", clarify:"刚才你是怎样得到这个答案的？", advice:"核对你刚才的做法",ready:"原题的电阻数值正确",transfer:"What is the resistance of the new filament at S?",transferMethod:"你为什么使用这个算式？",finished:"新图作答回顾",teacher:"和老师一起看作答记录"};
       if (stage==="clarify" && events.filter(e=>e.type==="answer").at(-1)?.value==="unsure") titles.clarify="读到这里，你能确定哪一步？";
       task.append(h("p",isNew?"独立复测 · 新图":"原题 · Filament lamp","fil-kicker"));
       const title=h("h2",titles[stage]);title.tabIndex=-1;task.append(title);container.append(task);
+      let focusTarget=title;
+      const lastMethod=events.filter(e=>e.type==="method").at(-1);
+      const lastAnswer=events.filter(e=>e.type==="answer").at(-1);
+      const returnToAdvice=()=>record({type:"returnAdvice"});
+      const previewForTeacher=()=>{
+        if(record({type:"teacher",action:"preview"})) {
+          api.onTeacherFeedback(container.querySelector('[data-fil-action="teacher"]'));
+        }
+      };
+      if(stage==="original" && lastMethod && events.lastIndexOf(lastMethod)>events.lastIndexOf(lastAnswer)) {
+        const back=h("div",undefined,"fil-return");
+        back.append(h("p","上次选了「"+original[lastAnswer.value]+"」。你可以重选答案，也可以回去接着看刚才的做法。"),
+          btn("返回刚才的读图步骤",returnToAdvice,"return-advice"));
+        task.append(back);
+      }
       if(["original","transfer"].includes(stage)){
         const tr=h("details",undefined,"fil-translation"); tr.append(h("summary","查看中文题意"),h("p",isNew?"在这幅新灯丝图中，S 点的工作点电阻是多少？":"在图中的 P 点，灯丝的工作点电阻是多少？"));task.append(tr);
       }
@@ -377,7 +398,6 @@ const filamentExercise = (() => {
       const caption=isNew?"另一只灯丝的稳态读数。":stage==="clarify"?"点击你刚才用过的点或切线，也可以直接选择对应选项。":"P 和 Q 是同一灯丝的两个稳态工作点。虚线为 P 点处的切线。";
       left.append(h("p",caption,"fil-caption"));
       const form=h("form");right.append(form);
-      const lastMethod=events.filter(e=>e.type==="method").at(-1);
       if(stage==="original" || stage==="transfer"){
         const which=isNew?transfer:original;
         const a=choices(form,"选择你的答案",which,"answer");submit(form,"提交答案",()=>record({type:isNew?"transferAnswer":"answer",value:a.read()}));
@@ -390,11 +410,16 @@ const filamentExercise = (() => {
         right.append(btn("我说不清刚才的做法",()=>record({type:"method",mark:"unsure",calc:"unsure"}),"unsure-method"));
         right.append(btn("我想先自己重算",()=>record({type:"retry"}),"retry"));
       }else if(stage==="advice"){
-        const b=branch(lastMethod.mark,lastMethod.calc,events.filter(e=>e.type==="answer").at(-1).value);
-        right.append(h("p","你记录了 "+marks[lastMethod.mark]+"，算式为 "+calculations[lastMethod.calc]+"。","fil-observation"));
+        const b=branch(lastMethod.mark,lastMethod.calc,lastAnswer.value);
+        const summary=lastMethod.mark==="unsure" && lastMethod.calc==="unsure" ? "你还拿不准该从哪里读数、怎样列式。" :
+          "你记录了 "+marks[lastMethod.mark]+"，算式为 "+calculations[lastMethod.calc]+"。";
+        right.append(h("p",summary,"fil-observation"));
         const lastHint=events.slice(events.lastIndexOf(lastMethod)+1).some(e=>e.type==="hint");
         if(lastHint) {
-          right.append(h("h3",hintTitles[b]),h("p",hints[b],"fil-cue"));
+          const cue=h("p",hints[b],"fil-cue");
+          cue.tabIndex=-1;
+          right.append(h("h3",hintTitles[b]),cue);
+          if(events.at(-1)?.type==="hint")focusTarget=cue;
           const check=checks[b];
           if (check) {
             const block=h("div",undefined,"fil-remedy");block.dataset.filCheck=b;
@@ -423,10 +448,23 @@ const filamentExercise = (() => {
             }
             right.append(block);
           }
-        }else{
-          right.append(btn("查看这一步的提示",()=>record({type:"hint",value:b}),"hint",true));
         }
-        right.append(btn("回到原题，自己再试",()=>record({type:"retry"}),"retry"),btn("这一点想请老师看",()=>record({type:"teacher"}),"teacher"));
+        const actions=h("div",undefined,"fil-next-actions");
+        function action(label,detail,handler,key,primary=false) {
+          const button=btn(label,handler,key,primary);
+          button.append(h("span",detail,"fil-action-detail"));actions.append(button);
+        }
+        if(!lastHint) {
+          action("展开读图提示",checks[b]?"留在这一步看提示，还可以做一道小题。":"留在这一步看提示，核对刚才的做法。",
+            ()=>record({type:"hint",value:b}),"hint",true);
+        }
+        action("重选原题答案","回到 P 点那道题，保留刚才的作答记录。",()=>record({type:"retry"}),"retry");
+        if(api.onTeacherFeedback) {
+          action("预览给老师的求助记录","看过记录后，由你把文件或文字发给老师。",previewForTeacher,"teacher");
+        } else {
+          action("打开作答记录","和身边的老师一起看刚才选的位置和算式。",()=>record({type:"teacher"}),"teacher");
+        }
+        right.append(h("h3","接下来想怎么做？"),actions);
       }else if(stage==="ready"){
         const last=events.map(e=>e.type).lastIndexOf("answer");
         right.append(h("p","✓ "+answerContext(events,last)+"得到了 4 Ω。","fil-success"),
@@ -439,7 +477,10 @@ const filamentExercise = (() => {
         const num=events.find(e=>e.type==="transferAnswer"),meth=events.find(e=>e.type==="transferMethod");
         right.append(h("p",transferResult(events),"fil-observation"),h("p","你的作答　"+transfer[num.value]+"　"+methods[meth.value]),h("p","S 点的电压是 1.75 V，电流是 0.50 A，工作点电阻为 1.75 ÷ 0.50 = 3.5 Ω。"));
       }else if(stage==="teacher"){
-        right.append(h("p",api.feedbackAvailable ? "你可以把刚才的作答放进反馈，发给老师，也可以回到原题继续。" : "请和老师一起打开下方作答回顾，指出你使用的点、直线或读数。"),btn("回到原题再试",()=>record({type:"retry"}),"retry"));
+        right.append(h("p","下方的作答回顾里有你刚才选的位置和算式。"));
+        if(api.onTeacherFeedback)right.append(btn("预览给老师的求助记录",previewForTeacher,"teacher",true));
+        if(lastMethod)right.append(btn("返回刚才的读图步骤",returnToAdvice,"return-advice"));
+        right.append(btn("重选原题答案",()=>record({type:"retry"}),"retry"));
       }
       const nav=h("nav",undefined,"fil-links");nav.setAttribute("aria-label","相关知识图谱");
       for(const [k,href] of Object.entries({objective:api.objectiveUrl,prerequisite:api.prerequisiteUrl})){
@@ -463,7 +504,7 @@ const filamentExercise = (() => {
         container.append(ctl);
       }
       api.onStateChange?.(events.slice(),stage);
-      if(focus)title.focus();
+      if(focus)focusTarget.focus();
     }
     draw();
   }
@@ -479,7 +520,7 @@ function renderFilamentPractice(container, api) { filamentExercise.render(contai
   unclear: "说不清"
 };
 
-function makeStudentReceipt(events, fit, note) {
+function makeStudentReceipt(events, fit, note, forTeacher = false) {
   const {labels, checks, answerContext, phase, transferResult} = filamentExercise;
   const stage = phase(events);
   const answers = events.filter(e => e.type === "answer");
@@ -492,7 +533,9 @@ function makeStudentReceipt(events, fit, note) {
     transferMethod: "新图答案已提交，理由尚未提交",
     finished: "新图答案和理由均已提交", teacher: "想和老师一起核对原图"
   };
-  const lines = ["A-Level Atlas · Filament Lamp · 9702 §9.3.2 · 试用 1", "做到哪一步　" + stages[stage]];
+  const lines = ["A-Level Atlas · Filament Lamp · 9702 §9.3.2 · " + (forTeacher ? "读图求助" : "试用 1")];
+  if (forTeacher) lines.push("原题　求灯丝在 P 点的电阻");
+  lines.push("做到哪一步　" + stages[stage]);
   const transferOngoing = stage === "transfer" || stage === "transferMethod";
   if (first) {
     const answerText = value => {
@@ -532,16 +575,16 @@ function makeStudentReceipt(events, fit, note) {
   if (reason) {
     lines.push("新图理由　" + labels.methods[reason.value], "新图结果　" + transferResult(events));
   }
-  if (hints.length && Object.hasOwn(studentHintFit, fit)) lines.push("提示与我的卡点　" + studentHintFit[fit]);
-  if (note.trim()) lines.push("我想说　" + note.trim());
+  if (!forTeacher && hints.length && Object.hasOwn(studentHintFit, fit)) lines.push("提示与我的卡点　" + studentHintFit[fit]);
+  if (note.trim()) lines.push((forTeacher ? "我想问老师　" : "我想说　") + note.trim());
   return lines.join("\n");
 }
 
-function makeStudentReceiptFile(text, now = new Date()) {
+function makeStudentReceiptFile(text, now = new Date(), forTeacher = false) {
   const pad = value => String(value).padStart(2, "0");
   const date = [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())].join("");
   const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map(pad).join("");
-  const filename = `Atlas-灯丝读图-反馈-${date}-${time}.txt`;
+  const filename = `Atlas-灯丝读图-${forTeacher ? "求助" : "反馈"}-${date}-${time}.txt`;
   const blob = new Blob(["\uFEFF", text.replace(/\r\n|\r|\n/g, "\r\n")], {type:"text/plain;charset=utf-8"});
   return {filename, blob};
 }
@@ -550,18 +593,25 @@ function initStudentFeedback({panel, work, triggers}) {
   const storageKey = "atlas:filament-student:feedback:v1";
   let events = [];
   let opener = null;
+  let forTeacher = false;
   let canSave = true;
   let fileUrl = null;
   const openButtons = Array.from(triggers);
   panel.innerHTML = `
     <h2 id="feedback-title" tabindex="-1">给老师的试用反馈</h2>
-    <p class="feedback-intro">先预览你的作答和留言，再保存成文件，通过微信发给老师。</p>
-    <fieldset id="feedback-fit" hidden>
-      <legend>提示对上了你卡住的地方吗？<span>（选填）</span></legend>
-      <div class="fit-options"></div>
-    </fieldset>
-    <label class="feedback-note-label" for="feedback-note">如果只能改一个地方，你希望改哪里？<span>（选填）</span></label>
-    <textarea id="feedback-note" rows="3" maxlength="400" placeholder="可以说说你停在哪一步。"></textarea>
+    <p class="feedback-intro" id="feedback-intro"></p>
+    <div id="feedback-survey">
+      <fieldset id="feedback-fit" hidden>
+        <legend>提示对上了你卡住的地方吗？<span>（选填）</span></legend>
+        <div class="fit-options"></div>
+      </fieldset>
+      <label class="feedback-note-label" for="feedback-note">如果只能改一个地方，你希望改哪里？<span>（选填）</span></label>
+      <textarea id="feedback-note" rows="3" maxlength="400" placeholder="可以说说你停在哪一步。"></textarea>
+    </div>
+    <div id="teacher-question" hidden>
+      <label class="feedback-note-label" for="teacher-note">想请老师帮你看哪一步？<span>（选填）</span></label>
+      <textarea id="teacher-note" rows="2" maxlength="400" placeholder="可以写下你的疑问。"></textarea>
+    </div>
     <p id="feedback-draft-status" role="status" hidden></p>
     <div class="feedback-actions">
       <button type="button" id="feedback-preview">预览反馈</button>
@@ -574,13 +624,14 @@ function initStudentFeedback({panel, work, triggers}) {
         <a id="feedback-download" target="_blank" rel="noopener" hidden>保存反馈文件</a>
         <button type="button" id="feedback-copy">复制反馈</button>
       </div>
-      <p class="feedback-intro">请把保存的 TXT 文件发到老师的微信。如果手机无法保存，可以复制文字或截图发给老师。</p>
+      <p class="feedback-intro" id="feedback-share-help">请把保存的 TXT 文件发到老师的微信。如果手机无法保存，可以复制文字或截图发给老师。</p>
       <p role="status" id="feedback-copy-status"></p>
     </div>`;
   panel.setAttribute("aria-labelledby", "feedback-title");
   const find = id => panel.querySelector("#" + id);
   const fitField = find("feedback-fit");
   const note = find("feedback-note");
+  const question = find("teacher-note");
   const result = find("feedback-result");
   const receipt = find("feedback-receipt");
   const status = find("feedback-copy-status");
@@ -613,6 +664,7 @@ function initStudentFeedback({panel, work, triggers}) {
     let saved;
     try { saved = JSON.parse(raw); } catch { return; }
     if (typeof saved?.note === "string") note.value = saved.note.slice(0, note.maxLength);
+    if (typeof saved?.question === "string") question.value = saved.question.slice(0, question.maxLength);
     if (saved && Object.hasOwn(studentHintFit, saved.fit)) {
       fitField.querySelector('input[value="' + saved.fit + '"]').checked = true;
     }
@@ -630,10 +682,10 @@ function initStudentFeedback({panel, work, triggers}) {
     status.textContent = "";
   }
   function saveDraft() {
-    invalidatePreview();
+    if (forTeacher) preview(); else invalidatePreview();
     if (!canSave) return;
     try {
-      localStorage.setItem(storageKey, JSON.stringify({fit:chosenFit(), note:note.value}));
+      localStorage.setItem(storageKey, JSON.stringify({fit:chosenFit(), note:note.value, question:question.value}));
     } catch { showStorageLimit(); }
   }
   function update(next) {
@@ -641,11 +693,24 @@ function initStudentFeedback({panel, work, triggers}) {
     fitField.hidden = !events.some(e => e.type === "hint");
     invalidatePreview();
   }
-  function open(trigger) {
+  function open(trigger, teacher = false) {
     opener = trigger;
+    forTeacher = teacher;
+    find("feedback-title").textContent = teacher ? "给老师的读图求助" : "给老师的试用反馈";
+    find("feedback-intro").textContent = teacher
+      ? "下面是你刚才的作答。复制记录或保存为 TXT，再通过微信发给老师。"
+      : "先预览你的作答和留言，再保存成文件，通过微信发给老师。";
+    find("feedback-survey").hidden = teacher;
+    find("teacher-question").hidden = !teacher;
+    find("feedback-preview").hidden = teacher;
+    find("feedback-share-help").hidden = teacher;
+    find("feedback-resume").textContent = teacher ? "返回刚才的读图步骤" : "回到练习";
+    download.textContent = teacher ? "保存求助文件" : "保存反馈文件";
+    find("feedback-copy").textContent = teacher ? "复制求助记录" : "复制反馈";
     work.hidden = true;
     for (const button of openButtons) button.hidden = true;
     panel.hidden = false;
+    if (teacher) preview();
     find("feedback-title").focus();
     panel.scrollIntoView({block:"start"});
   }
@@ -655,11 +720,14 @@ function initStudentFeedback({panel, work, triggers}) {
     for (const button of openButtons) button.hidden = false;
     invalidatePreview();
     const heading = work.querySelector("[data-fil-stage] h2");
-    (heading || opener)?.focus();
+    const helpButton = opener?.isConnected && opener.getClientRects().length
+      ? opener : work.querySelector('[data-fil-action="teacher"]');
+    (forTeacher ? helpButton || heading : heading || opener)?.focus();
   }
   function reset() {
     events = [];
     note.value = "";
+    question.value = "";
     for (const input of fitField.querySelectorAll("input")) input.checked = false;
     fitField.hidden = true;
     invalidatePreview();
@@ -668,23 +736,27 @@ function initStudentFeedback({panel, work, triggers}) {
   restoreDraft();
   fitField.addEventListener("change", saveDraft);
   note.addEventListener("input", saveDraft);
+  question.addEventListener("input", saveDraft);
   find("feedback-resume").addEventListener("click", resume);
   for (const button of openButtons) button.addEventListener("click", () => open(button));
-  find("feedback-preview").addEventListener("click", () => {
+  function preview() {
     invalidatePreview();
-    receipt.value = makeStudentReceipt(events, chosenFit(), note.value);
+    receipt.value = makeStudentReceipt(events, chosenFit(), forTeacher ? question.value : note.value, forTeacher);
     try {
-      const {filename, blob} = makeStudentReceiptFile(receipt.value);
+      const {filename, blob} = makeStudentReceiptFile(receipt.value, new Date(), forTeacher);
       fileUrl = URL.createObjectURL(blob);
       download.href = fileUrl;
       download.download = filename;
       download.hidden = false;
     } catch {
-      status.textContent = "当前浏览器无法生成文件。请复制反馈或截图发给老师。";
+      status.textContent = "当前浏览器无法生成文件。请复制文字或截图发给老师。";
     }
     result.hidden = false;
     receipt.style.height = "auto";
     receipt.style.height = (receipt.scrollHeight + receipt.offsetHeight - receipt.clientHeight) + "px";
+  }
+  find("feedback-preview").addEventListener("click", () => {
+    preview();
     receipt.focus();
   });
   find("feedback-copy").addEventListener("click", async () => {
@@ -700,7 +772,7 @@ function initStudentFeedback({panel, work, triggers}) {
       status.textContent = "请长按上面的文字，选择“复制”，然后粘贴到与老师的微信对话。";
     }
   });
-  return {update, reset};
+  return {update, reset, openTeacher: trigger => open(trigger, true)};
 }
 </script>
   <script>
@@ -712,6 +784,7 @@ function initStudentFeedback({panel, work, triggers}) {
     renderFilamentPractice(document.getElementById("student-exercise"), {
       storageKey:"atlas:filament-student:attempt:v1",
       feedbackAvailable:true,
+      onTeacherFeedback:studentFeedback.openTeacher,
       onStateChange(events, stage) {
         document.getElementById("stop-feedback").textContent = stage === "finished" ? "完成练习，留个反馈" : "先做到这里，留个反馈";
         studentFeedback.update(events,stage);
