@@ -13,6 +13,8 @@
 .fil-kicker,.fil-caption {color:#52665c;font-size:.88rem;margin:0}
 .fil-task h2 {font-size:clamp(1.15rem,2.8vw,1.55rem);line-height:1.3;margin:.35rem 0 .65rem}
 .fil-task h3 {font-size:1.04rem;margin:.7rem 0 .25rem}
+.fil-stem-zh {font-size:.96rem;color:#435c51;line-height:1.45;margin:.15rem 0 .65rem}
+.fil-step-heading {font-weight:650;font-size:1.04rem;line-height:1.4}
 .fil-translation summary,.fil-log summary {cursor:pointer;text-underline-offset:.18em}
 .fil-translation {font-size:.88rem;color:#436050}
 .fil-translation p {margin:.25rem 0}
@@ -30,6 +32,8 @@
 .fil-wide {stroke:transparent;stroke-width:15}
 .fil-hit {cursor:pointer}
 .fil-guide {stroke:#708677;stroke-width:1;stroke-dasharray:2 4}
+.fil-p-guide {fill:none;stroke:#176c5a;stroke-width:2;stroke-dasharray:7 4;pointer-events:none}
+.fil-p-ring {fill:none;stroke:#176c5a;stroke-width:2.5;pointer-events:none}
 .fil-step {min-width:0}
 .fil-step p {line-height:1.55;margin:.25rem 0 .75rem}
 .fil-choices {padding:0;border:0;margin:0 0 .85rem;min-width:0}
@@ -48,6 +52,8 @@
 .fil-return p {margin:0 0 .25rem}
 .fil-observation,.fil-cue,.fil-success {padding:.65rem .85rem;background:#f0f2e7;border-left:3px solid #73906f;border-radius:4px}
 .fil-success {background:#e6f2e5;border-color:#337550}
+.fil-guided-status {padding:.5rem .7rem;line-height:1.5}
+.fil-cue.fil-guided-status {border-left-color:#ae762f;background:#fff5e6;color:#533e23}
 .fil-links {display:flex;flex-wrap:wrap;gap:.5rem 1.25rem;font-size:.89rem}
 .fil-log {margin:1rem 0;border-block:1px solid #d2dbce;padding:.7rem .2rem}
 .fil-log ol {padding-left:1.6rem}
@@ -103,6 +109,10 @@ h1 {margin:.35rem 0;color:#163b30;line-height:1.16;font-size:clamp(1.55rem,4.4vw
 footer {border-top:1px solid var(--line);display:flex;justify-content:space-between;flex-wrap:wrap;gap:.5rem;padding:1rem 0 1.25rem;color:var(--muted)}
 #student-feedback {max-width:43rem;margin:clamp(1.4rem,4vw,3rem) auto;background:white;border:1px solid var(--line);border-radius:10px;padding:clamp(1rem,4vw,2rem)}
 #student-feedback h2 {font-size:1.45rem;line-height:1.3;margin:.3rem 0 .8rem}
+.feedback-question-stem {margin-bottom:.9rem;padding:.55rem .8rem;background:#f3f7f3;border-left:3px solid #739279}
+.feedback-question-stem p {margin:0}
+.feedback-question-stem [lang=en] {font-weight:620}
+.feedback-question-stem .fil-stem-zh {margin-top:.15rem}
 #student-feedback label {cursor:pointer}
 #student-feedback input {accent-color:var(--green)}
 #student-feedback fieldset {min-width:0;border:0;padding:0;margin:.9rem 0}
@@ -168,6 +178,14 @@ const filamentExercise = (() => {
     ratio:"把 S 点的电压除以该点的电流，两个读数取自同一个工作状态。",
     unsure:"我不确定"
   };
+  const stems = {
+    P:{en:"What is the resistance of the filament at P?", zh:"求灯丝在 P 点的电阻。"},
+    S:{en:"What is the resistance of the new filament at S?", zh:"求这只灯丝在 S 点的电阻。"}
+  };
+  function stemForStage(stage) {
+    return ["transfer","transferMethod","finished"].includes(stage) ? stems.S : stems.P;
+  }
+  const readingGuide = "找到曲线上的 P 点。从 P 向左读纵轴上的电压 V，再从 P 向下读横轴上的电流 I。用这同一个点的电压除以电流，得到 R = V/I。Q 是另一个工作点。P 处切线的斜率给出的是变化量之比 ΔV/ΔI。";
   const hints = {
     point:"回到题干，找到它指定的字母。在曲线上定位那个点，再从同一个点向两条坐标轴读数。你原来选的除法形式可以保留。",
     tangent:"沿切线取两个位置，得到的是 ΔV/ΔI。题目问灯丝在一个工作状态下的电阻：从该点分别读出 V 和 I，求 V/I。",
@@ -204,7 +222,10 @@ const filamentExercise = (() => {
     let current = "original";
     for (const e of events) {
       switch (e.type) {
-        case "answer": current = e.value === "four" ? "ready" : "clarify"; break;
+        case "answer":
+          if (e.value === "four") current = "ready";
+          else current = e.guided ? "advice" : "clarify";
+          break;
         case "method":
         case "returnAdvice": current = "advice"; break;
         case "retry": current = "original"; break;
@@ -218,6 +239,7 @@ const filamentExercise = (() => {
   }
   function isHelp(e) { return e.type === "hint" || e.type === "reference"; }
   function answerContext(events, index) {
+    if (events[index]?.guided) return "在提示下选点、列式后";
     const before = events.slice(0, index);
     if (before.some(isHelp)) return "查阅提示或目标后";
     return before.some(e => e.type === "answer") ? "回到原题后" : "首次作答";
@@ -238,7 +260,7 @@ const filamentExercise = (() => {
     if (method === "ratio") return "你选对了工作点比值的方法。新图的读数或计算仍需核对，建议把你使用的两个数指给老师看。";
     return "新图的作答还需核对。请把你取的点和算式给老师看。";
   }
-  function graph(swapped, interactive, choose) {
+  function graph(swapped, interactive, choose, guideP) {
     const ns = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(ns, "svg");
     function shape(tag, attrs, label) {
@@ -293,6 +315,10 @@ const filamentExercise = (() => {
         line(px,0,px,py,"fil-guide"); line(0,py,px,py,"fil-guide");
         shape("line",{x1:x(px),y1:y(0),x2:x(px),y2:y(0)+23,class:"fil-guide"});
         label(x(px),y(0)+39,String(px));
+      }
+      if (name === "P" && guideP) {
+        line(0,py,px,py,"fil-p-guide"); line(px,0,px,py,"fil-p-guide");
+        shape("circle",{cx:x(px),cy:y(py),r:9,class:"fil-p-ring"});
       }
       shape("circle",{cx:x(px),cy:y(py),r:4.8,class:"fil-point"});
       label(x(px)-8,y(py)-10,name); hit(shape("circle",{cx:x(px),cy:y(py),r:16,fill:"transparent"}),name);
@@ -349,7 +375,8 @@ const filamentExercise = (() => {
           return context+" · 原图选了 "+original[e.value]+(e.value==="four"?"，数值正确。":e.value==="unsure"?"。":"，数值有误。");
         }
         case "method": return "回忆刚才的做法 · "+marks[e.mark]+"，"+calculations[e.calc]+"。";
-        case "hint":return "已展开提示 · "+hintTitles[e.value]+"。"+hints[e.value];
+        case "guidedMethod":return "在提示下选择 · "+marks[e.mark]+"，"+calculations[e.calc]+"。";
+        case "hint":return e.guide==="P" ? "已查看 P 点读图指导 · "+readingGuide : "已展开提示 · "+hintTitles[e.value]+"。"+hints[e.value];
         case "check": {
           const check=checks[e.check];
           return "提示后补练 · "+hintTitles[e.check]+" · "+check.choices[e.value]+
@@ -368,36 +395,47 @@ const filamentExercise = (() => {
       container.dataset.filStage=stage;
       const isNew=["transfer","transferMethod","finished"].includes(stage);
       const task=h("article",undefined,"fil-task");
-      const titles={original:"What is the resistance of the filament at P?", clarify:"刚才你是怎样得到这个答案的？", advice:"核对你刚才的做法",ready:"原题的电阻数值正确",transfer:"What is the resistance of the new filament at S?",transferMethod:"你为什么使用这个算式？",finished:"新图作答回顾",teacher:"和老师一起看作答记录"};
-      if (stage==="clarify" && events.filter(e=>e.type==="answer").at(-1)?.value==="unsure") titles.clarify="读到这里，你能确定哪一步？";
+      const stem=stemForStage(stage);
       task.append(h("p",isNew?"独立复测 · 新图":"原题 · Filament lamp","fil-kicker"));
-      const title=h("h2",titles[stage]);title.tabIndex=-1;task.append(title);container.append(task);
+      const title=h("h2",stem.en,"fil-stem-en");title.lang="en";title.tabIndex=-1;
+      task.append(title,h("p",stem.zh,"fil-stem-zh"));container.append(task);
       let focusTarget=title;
       const lastMethod=events.filter(e=>e.type==="method").at(-1);
       const lastAnswer=events.filter(e=>e.type==="answer").at(-1);
+      const lastOriginalChoice=events.filter(e=>e.type==="answer" && !e.guided).at(-1);
+      const sinceMethod=lastMethod ? events.slice(events.lastIndexOf(lastMethod)+1) : [];
+      const hint=sinceMethod.filter(e=>e.type==="hint").at(-1);
+      const guided=stage==="advice" && hint?.guide==="P";
+      const correction=sinceMethod.filter(e=>e.type==="guidedMethod").at(-1);
+      const needsMark=correction?.mark!=="P", needsCalc=correction?.calc!=="p";
       const returnToAdvice=()=>record({type:"returnAdvice"});
       const previewForTeacher=()=>{
         if(record({type:"teacher",action:"preview"})) {
           api.onTeacherFeedback(container.querySelector('[data-fil-action="teacher"]'));
         }
       };
-      if(stage==="original" && lastMethod && events.lastIndexOf(lastMethod)>events.lastIndexOf(lastAnswer)) {
+      if(stage==="original" && lastMethod && events.lastIndexOf(lastMethod)>events.lastIndexOf(lastOriginalChoice)) {
         const back=h("div",undefined,"fil-return");
         back.append(h("p","上次选了「"+original[lastAnswer.value]+"」。你可以重选答案，也可以回去接着看刚才的做法。"),
           btn("返回刚才的读图步骤",returnToAdvice,"return-advice"));
         task.append(back);
       }
-      if(["original","transfer"].includes(stage)){
-        const tr=h("details",undefined,"fil-translation"); tr.append(h("summary","查看中文题意"),h("p",isNew?"在这幅新灯丝图中，S 点的工作点电阻是多少？":"在图中的 P 点，灯丝的工作点电阻是多少？"));task.append(tr);
-      }
       const content=h("div",undefined,"fil-layout"), left=h("div",undefined,"fil-chart"), right=h("div",undefined,"fil-step");
       content.append(left,right);task.append(content);
       let pointChoice;
-      const plot=graph(isNew,stage==="clarify",v=>{pointChoice.select(v);plot.dataset.selected=v;});
+      const selectOnGraph=stage==="clarify" || (guided && needsMark);
+      const plot=graph(isNew,selectOnGraph,v=>{pointChoice.select(v);plot.dataset.selected=v;},guided);
       left.append(plot);
-      const caption=isNew?"另一只灯丝的稳态读数。":stage==="clarify"?"点击你刚才用过的点或切线，也可以直接选择对应选项。":"P 和 Q 是同一灯丝的两个稳态工作点。虚线为 P 点处的切线。";
+      const caption=isNew?"另一只灯丝的稳态读数。":guided?"圆环标出 P 点。水平和竖直引线连到两轴，斜虚线是 P 点处的切线。":stage==="clarify"?"点击你刚才用过的点或切线，也可以直接选择对应选项。":"P 和 Q 是同一灯丝的两个稳态工作点。虚线为 P 点处的切线。";
       left.append(h("p",caption,"fil-caption"));
-      const form=h("form");right.append(form);
+      const headings={
+        clarify:lastAnswer?.value==="unsure" ? "你能确定哪一步？" : "回想刚才的做法",
+        advice:guided ? "按提示订正你的做法" : "核对你刚才的做法", ready:"原题的电阻数值正确",
+        transferMethod:"你为什么使用这个算式？", finished:"新图作答回顾", teacher:"和老师一起看作答记录"
+      };
+      if (headings[stage]) right.append(h("h3",headings[stage],"fil-step-heading"));
+      const form=h("form");
+      if (["original","transfer","clarify","transferMethod"].includes(stage)) right.append(form);
       if(stage==="original" || stage==="transfer"){
         const which=isNew?transfer:original;
         const a=choices(form,"选择你的答案",which,"answer");submit(form,"提交答案",()=>record({type:isNew?"transferAnswer":"answer",value:a.read()}));
@@ -408,22 +446,59 @@ const filamentExercise = (() => {
         const c=choices(form,"② 你刚才用的是哪组读数或算式？",calculations,"calculation");
         submit(form,"记录我的做法",()=>record({type:"method",mark:pointChoice.read(),calc:c.read()}));
         right.append(btn("我说不清刚才的做法",()=>record({type:"method",mark:"unsure",calc:"unsure"}),"unsure-method"));
-        right.append(btn("我想先自己重算",()=>record({type:"retry"}),"retry"));
+        right.append(btn("从头重做这道题",()=>record({type:"retry"}),"retry"));
       }else if(stage==="advice"){
-        const b=branch(lastMethod.mark,lastMethod.calc,lastAnswer.value);
-        const summary=lastMethod.mark==="unsure" && lastMethod.calc==="unsure" ? "你还拿不准该从哪里读数、怎样列式。" :
-          "你记录了 "+marks[lastMethod.mark]+"，算式为 "+calculations[lastMethod.calc]+"。";
+        const b=branch(lastMethod.mark,lastMethod.calc,lastOriginalChoice.value);
+        const summary=lastMethod.mark==="unsure" && lastMethod.calc==="unsure" ? "你刚才还拿不准从哪里读数、怎样列式。" :
+          "你刚才记录的做法是选「"+marks[lastMethod.mark]+"」和「"+calculations[lastMethod.calc]+"」。";
         right.append(h("p",summary,"fil-observation"));
-        const lastHint=events.slice(events.lastIndexOf(lastMethod)+1).some(e=>e.type==="hint");
-        if(lastHint) {
-          const cue=h("p",hints[b],"fil-cue");
-          cue.tabIndex=-1;
-          right.append(h("h3",hintTitles[b]),cue);
+        if(guided) {
+          const cue=h("p",readingGuide,"fil-cue");
+          cue.tabIndex=-1;left.append(cue);
           if(events.at(-1)?.type==="hint")focusTarget=cue;
+
+          const guidedForm=h("form");right.append(guidedForm);
+          const lastEvent=events.at(-1);
+          function guidedStatus(message,style) {
+            const status=h("p",message,style+" fil-guided-status");
+            status.tabIndex=-1;guidedForm.append(status);
+            return status;
+          }
+          if(!needsMark && !needsCalc) {
+            guidedForm.dataset.filGuided="answer";
+            const previous=sinceMethod.filter(e=>e.type==="answer" && e.guided).at(-1);
+            const status=guidedStatus(previous
+              ? "点和算式已经选对了。用 "+calculations.p+" 重新计算，只需再选一次电阻。"
+              : "✓ 你选了 P 点，算式是 "+calculations.p+"。接着算出 P 点的电阻。",
+              previous?"fil-cue":"fil-success");
+            if(lastEvent.type==="guidedMethod" || lastEvent.type==="answer")focusTarget=status;
+            const value=choices(guidedForm,"P 点的电阻是多少？",original,"guided-answer");
+            submit(guidedForm,"提交电阻",()=>record({type:"answer",value:value.read(),guided:true}));
+          } else {
+            guidedForm.dataset.filGuided="method";
+            if(correction) {
+              const message=!needsMark ? "✓ P 点选对了，只需修改算式。沿 P 点的两条引线核对电压和电流。"
+                : !needsCalc ? "✓ 算式选对了，只需修改位置。找到这组读数对应的工作点。"
+                : "再看 P 点和两条引线，重新选出取数的位置与对应的算式。";
+              const status=guidedStatus(message,"fil-cue");
+              if(lastEvent.type==="guidedMethod")focusTarget=status;
+            }
+            if(needsMark) {
+              pointChoice=choices(guidedForm,"① 现在准备用哪个点或哪条线？",marks,"guided-mark");
+              guidedForm.addEventListener("change",e=>{if(e.target.name==="fil-guided-mark")plot.dataset.selected=e.target.value;});
+            }
+            const calc=needsCalc ? choices(guidedForm,"② 现在准备用哪组读数或哪个算式？",calculations,"guided-calc") : null;
+            submit(guidedForm,"核对我的做法",()=>record({type:"guidedMethod",mark:needsMark?pointChoice.read():"P",calc:needsCalc?calc.read():"p"}));
+          }
+        } else if (hint) {
+          right.append(h("p",hints[b],"fil-cue"));
+        }
+        if(hint) {
           const check=checks[b];
           if (check) {
-            const block=h("div",undefined,"fil-remedy");block.dataset.filCheck=b;
-            block.append(h("h3","试一小步"),h("p",check.prompt));
+            const block=h("details",undefined,"fil-remedy");block.dataset.filCheck=b;
+            block.open=events.at(-1)?.type==="check";
+            block.append(h("summary","选做：用另一组数据再练一步"),h("p",check.prompt));
             if (check.rows) {
               const table=h("table"), head=h("tr"), body=h("tbody");
               table.setAttribute("aria-label","两个工作点的测量读数");
@@ -439,7 +514,7 @@ const filamentExercise = (() => {
             const attempts=events.slice(events.lastIndexOf(lastMethod)+1).filter(e=>e.type==="check"&&e.check===b);
             const last=attempts.at(-1);
             if (last?.value===check.correct) {
-              block.append(h("p",attempts.length>1?"✓ 你订正了这道补练。现在可回到原题。":"✓ 提示后的这一步选对了。现在可回到原题。","fil-success"));
+              block.append(h("p",attempts.length>1?"✓ 你订正了这道补练。":"✓ 这道补练选对了。","fil-success"));
             } else {
               if (last) block.append(h("p","刚才选了 "+check.choices[last.value]+"。"+check.focus,"fil-cue"));
               const checkForm=h("form"), choicesField=choices(checkForm,"选择你的做法",check.choices,"check");
@@ -454,15 +529,14 @@ const filamentExercise = (() => {
           const button=btn(label,handler,key,primary);
           button.append(h("span",detail,"fil-action-detail"));actions.append(button);
         }
-        if(!lastHint) {
-          action("展开读图提示",checks[b]?"留在这一步看提示，还可以做一道小题。":"留在这一步看提示，核对刚才的做法。",
-            ()=>record({type:"hint",value:b}),"hint",true);
+        if(!guided) {
+          action("教我怎样读这张图","看看怎样从 P 点读出电压和电流，再在这里选点、列式。",()=>record({type:"hint",value:b,guide:"P"}),"hint",true);
         }
-        action("重选原题答案","回到 P 点那道题，保留刚才的作答记录。",()=>record({type:"retry"}),"retry");
+        action("从头重做这道题","从选择 P 点的电阻开始，刚才的作答会保留在回顾里。",()=>record({type:"retry"}),"retry");
         if(api.onTeacherFeedback) {
-          action("预览给老师的求助记录","看过记录后，由你把文件或文字发给老师。",previewForTeacher,"teacher");
+          action("我卡住了，想请老师帮忙","预览作答、写下问题，再把记录发给老师。",previewForTeacher,"teacher");
         } else {
-          action("打开作答记录","和身边的老师一起看刚才选的位置和算式。",()=>record({type:"teacher"}),"teacher");
+          action("我卡住了，想请老师帮忙","打开作答记录，和身边的老师一起看自己的选点和算式。",()=>record({type:"teacher"}),"teacher");
         }
         right.append(h("h3","接下来想怎么做？"),actions);
       }else if(stage==="ready"){
@@ -480,7 +554,7 @@ const filamentExercise = (() => {
         right.append(h("p","下方的作答回顾里有你刚才选的位置和算式。"));
         if(api.onTeacherFeedback)right.append(btn("预览给老师的求助记录",previewForTeacher,"teacher",true));
         if(lastMethod)right.append(btn("返回刚才的读图步骤",returnToAdvice,"return-advice"));
-        right.append(btn("重选原题答案",()=>record({type:"retry"}),"retry"));
+        right.append(btn("从头重做这道题",()=>record({type:"retry"}),"retry"));
       }
       const nav=h("nav",undefined,"fil-links");nav.setAttribute("aria-label","相关知识图谱");
       for(const [k,href] of Object.entries({objective:api.objectiveUrl,prerequisite:api.prerequisiteUrl})){
@@ -495,7 +569,7 @@ const filamentExercise = (() => {
       if(stage==="finished")list.append(h("li",transferResult(events)));
       if(list.children.length)log.append(list);else log.append(h("p","提交后，你的选择会出现在这里。"));
       // During an independent student retest the earlier log contains the method just taught.
-      if (!api.feedbackAvailable || (stage !== "transfer" && stage !== "transferMethod")) container.append(log);
+      if (stage !== "transfer" && stage !== "transferMethod") container.append(log);
       if(!storageWorks)container.append(h("p","当前浏览器无法保存到本机。本页可继续使用，关闭后记录可能丢失。"));
       if(events.length){
         const ctl=h("div",undefined,"fil-reset");
@@ -508,7 +582,7 @@ const filamentExercise = (() => {
     }
     draw();
   }
-  return {render,branch,checks,phase,answerContext,transferResult,
+  return {render,branch,checks,phase,answerContext,transferResult,stemForStage,stems,
     labels:{original,marks,calculations,transfer,methods,hintTitles}};
 })();
 function renderFilamentPractice(container, api) { filamentExercise.render(container, api); }
@@ -521,20 +595,27 @@ function renderFilamentPractice(container, api) { filamentExercise.render(contai
 };
 
 function makeStudentReceipt(events, fit, note, forTeacher = false) {
-  const {labels, checks, answerContext, phase, transferResult} = filamentExercise;
+  const {labels, checks, answerContext, phase, stemForStage, transferResult} = filamentExercise;
   const stage = phase(events);
+  const stem = stemForStage(stage);
   const answers = events.filter(e => e.type === "answer");
   const first = answers[0];
-  const last = answers.at(-1);
   const stages = {
-    original: last ? "准备重做原图" : "尚未提交原题",
+    original: first ? "准备重做原图" : "尚未提交原题",
     clarify: "回忆原图的做法", advice: "核对原图的做法",
     ready: "原图已完成，尚未开始新图", transfer: "新图已打开，尚未提交答案",
     transferMethod: "新图答案已提交，理由尚未提交",
     finished: "新图答案和理由均已提交", teacher: "想和老师一起核对原图"
   };
   const lines = ["A-Level Atlas · Filament Lamp · 9702 §9.3.2 · " + (forTeacher ? "读图求助" : "试用 1")];
-  if (forTeacher) lines.push("原题　求灯丝在 P 点的电阻");
+  lines.push("当前题目　" + stem.en, stem.zh);
+  const methods = events.filter(e => e.type === "method" || e.type === "guidedMethod");
+  const lastMethod = methods.at(-1);
+  if (stage === "advice" && lastMethod?.type === "guidedMethod") {
+    stages.advice = lastMethod.mark === "P" && lastMethod.calc === "p"
+      ? "已在提示下选对点和算式，正在求 P 点的电阻"
+      : "正在根据提示订正选点或算式";
+  }
   lines.push("做到哪一步　" + stages[stage]);
   const transferOngoing = stage === "transfer" || stage === "transferMethod";
   if (first) {
@@ -542,21 +623,38 @@ function makeStudentReceipt(events, fit, note, forTeacher = false) {
       if (value === "unsure") return labels.original.unsure;
       return labels.original[value] + (value === "four" ? "（数值正确）" : "（数值有误）");
     };
-    let progress = answerText(first.value);
-    if (answers.length > 1) {
-      progress += " → " + answerContext(events, events.lastIndexOf(last)) + "选了 " + answerText(last.value);
+    const progress = [answerText(first.value)];
+    for (const e of answers.slice(1)) {
+      const context = answerContext(events, events.indexOf(e));
+      progress.push(context + "选了 " + answerText(e.value));
     }
-    lines.push("原图首答　" + progress);
+    lines.push("原图首答　" + progress.join(" → "));
   }
-  const method = events.filter(e => e.type === "method").at(-1);
-  if (method) {
-    const detail = transferOngoing ? labels.marks[method.mark] : labels.marks[method.mark] + "；" + labels.calculations[method.calc];
-    lines.push("我回忆的做法（最近一次）　" + detail);
+  if (transferOngoing && methods.length) {
+    lines.push("原图做法　已记录，完成新图后可回顾");
+  } else {
+    for (const e of methods) {
+      const detail = labels.marks[e.mark] + "；" + labels.calculations[e.calc];
+      if (e.type === "method") {
+        lines.push("我回忆的做法　" + detail);
+      } else {
+        const mark = e.mark === "P" ? "选点正确" : "选点待核对";
+        const calculation = e.calc === "p" ? "算式正确" : "算式待核对";
+        const check = e.mark === "P" && e.calc === "p"
+          ? "页面已确认选点和这组算式"
+          : mark + "，" + calculation;
+        lines.push("提示下提交的做法　" + detail + "（" + check + "）");
+      }
+    }
   }
-  const hints = [...new Set(events.filter(e => e.type === "hint").map(e => e.value))];
+  const hints = [...new Set(events.filter(e => e.type === "hint")
+    .map(e => e.guide === "P" ? "P 点读图指导" : labels.hintTitles[e.value]))];
   if (hints.length) {
     // The unfinished transfer test is resumable. Keep its independent attempt free of instructional cues.
-    lines.push("打开过提示　" + (transferOngoing ? hints.length + " 种" : hints.map(h => labels.hintTitles[h]).join("、")));
+    lines.push("打开过提示　" + (transferOngoing ? hints.length + " 种" : hints.join("、")));
+  }
+  if (!transferOngoing && events.some(e => e.type === "hint" && e.guide === "P")) {
+    lines.push("提示讲解了　从 P 点向两轴读数，用该点的电压除以电流");
   }
   for (const key of Object.keys(checks)) {
     const attempts = events.filter(e => e.type === "check" && e.check === key);
@@ -599,6 +697,10 @@ function initStudentFeedback({panel, work, triggers}) {
   const openButtons = Array.from(triggers);
   panel.innerHTML = `
     <h2 id="feedback-title" tabindex="-1">给老师的试用反馈</h2>
+    <div class="feedback-question-stem">
+      <p id="feedback-stem-en" lang="en"></p>
+      <p id="feedback-stem-zh" class="fil-stem-zh"></p>
+    </div>
     <p class="feedback-intro" id="feedback-intro"></p>
     <div id="feedback-survey">
       <fieldset id="feedback-fit" hidden>
@@ -690,6 +792,9 @@ function initStudentFeedback({panel, work, triggers}) {
   }
   function update(next) {
     events = next;
+    const stem = filamentExercise.stemForStage(filamentExercise.phase(events));
+    find("feedback-stem-en").textContent = stem.en;
+    find("feedback-stem-zh").textContent = stem.zh;
     fitField.hidden = !events.some(e => e.type === "hint");
     invalidatePreview();
   }
